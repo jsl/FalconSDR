@@ -343,6 +343,9 @@ class NotifyConfig:
     enabled: bool = False
     channels: list = field(default_factory=list)    # {id, type, name, enabled, settings}
     rules: list = field(default_factory=list)       # {id, name, enabled, source, channels, cooldown_s, ...}
+    # Web address of this FalconSDR as the phone reaches it (e.g. http://192.168.1.10:8765). When set, a notification
+    # about a transcript links to that recording: tapping it opens the Recordings page playing it.
+    link_url: str = ""
 
 
 @dataclass

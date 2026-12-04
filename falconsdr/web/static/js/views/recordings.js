@@ -570,6 +570,13 @@ export function recordingsView(root) {
   offs.push(on('settings', () => current && renderPlayer()));
   reload();
   loadFacets();
+  // #/recordings?play=<id> - a notification's link: open that recording in the player (the phone may block
+  // autoplay without a tap; the player is then ready on Play).
+  const deep = location.hash.match(/[?&]play=([^&]+)/);
+  if (deep) {
+    history.replaceState(null, '', location.pathname + '#/recordings');
+    api.get('/api/library/item?id=' + deep[1]).then((it) => open(it)).catch(() => toast(t('That recording is no longer in the library.')));
+  }
   return {
     destroy() {
       // removeAttribute + load(): `audio.src = ''` would load the page itself

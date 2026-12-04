@@ -506,6 +506,14 @@ def make_handler(app: App):
                 "pending": lib.pending_count(),
             })
 
+        def library_item(self, query: dict) -> None:
+            """One recording as the list shows it (a notification's link opens it on the Recordings page)."""
+            rel = str(_qs(query, "id", ""))
+            rec = lib.get(rel)
+            if rec is None:
+                raise FileNotFoundError(rel)
+            self._json(lib.item(rel, rec, ctl.freq_names()))
+
         def library_ids(self, query: dict) -> None:
             self._json(lib.ids(**self._filters(query)))
 
@@ -779,6 +787,7 @@ def make_handler(app: App):
         ("POST", "/api/client/disconnect"): Handler.client_disconnect,
         ("GET", "/api/library"): Handler.library,
         ("GET", "/api/library/ids"): Handler.library_ids,
+        ("GET", "/api/library/item"): Handler.library_item,
         ("GET", "/api/library/facets"): Handler.facets,
         ("GET", "/api/library/stats"): Handler.stats,
         ("GET", "/api/library/storage"): Handler.storage,

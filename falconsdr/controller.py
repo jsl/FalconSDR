@@ -32,7 +32,7 @@ from .playback.transcription_availability import is_transcription_installed
 from . import sdr_native
 from .addons.manager import AddonManager
 from .addons import tetra as tetra_addon
-from .notifier import Notifier, clean_channel, clean_rule, mask
+from .notifier import Notifier, clean_channel, clean_link_url, clean_rule, mask
 from .updates import UpdateChecker
 from .scanner_engine import AUDIO_RATE, ScannerEngine, SharedFrequencies
 from .sdr_backend import HAVE_SOAPY, RTLTCP_DRIVER, device_family, device_method, enumerate_devices
@@ -674,7 +674,8 @@ class Controller:
     # -- notifications (notifier.py) ---------------------------------------------------------------------------
     def notify_state(self) -> dict:
         n = self.config.notify
-        return {"enabled": n.enabled, "channels": mask(n.channels), "rules": n.rules, "recent": self.notifier.since(0)[-30:]}
+        return {"enabled": n.enabled, "channels": mask(n.channels), "rules": n.rules, "link_url": n.link_url,
+                "recent": self.notifier.since(0)[-30:]}
 
     def notify_save(self, body: dict) -> dict:
         n = self.config.notify
@@ -682,6 +683,7 @@ class Controller:
         channels = [clean_channel(c, old.get(c.get("id"))) for c in body.get("channels", []) if isinstance(c, dict)][:20]
         ids = {c["id"] for c in channels}
         rules = [clean_rule(r, ids) for r in body.get("rules", []) if isinstance(r, dict)][:50]
+        n.link_url = clean_link_url(body.get("link_url", n.link_url))
         n.enabled, n.channels, n.rules = bool(body.get("enabled", n.enabled)), channels, rules
         self.config.save()
         return self.notify_state()

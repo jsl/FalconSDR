@@ -992,6 +992,42 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual([m for _, _, m in sent][0], "Nexus-T #7: -3 °C")
         self.assertEqual(n.since(0)[0]["results"], {"hook": "ok"})
 
+    def test_a_transcript_notification_links_to_its_recording_once_link_url_is_set(self) -> None:
+        import threading
+        from unittest import mock
+        from falconsdr.config import AppConfig
+        from falconsdr.notifier import Notifier, clean_channel, send
+        cfg = AppConfig()
+        cfg.notify.enabled = True
+        cfg.notify.channels = [clean_channel({"id": "c1", "type": "ntfy", "name": "phone", "settings": {"topic": "t1"}})]
+        cfg.notify.rules = [self._rule(id="r1", name="Words", source="transcript", text_any="mayday", cooldown_s=0)]
+        got, done = [], threading.Event()
+        n = Notifier(cfg, sender=lambda c, ti, m, payload: (got.append(payload), done.set()))
+        ev = (145_500_000, "Mayday mayday", "2026-12-04/2026-12-04_19-31-41-673128_145500.wav")
+        n.on_transcript(*ev)                                                 # no link_url: no link
+        self.assertTrue(done.wait(5)); done.clear()
+        self.assertNotIn("url", got[0])
+        cfg.notify.link_url = "http://host:8765"
+        n.on_transcript(145_525_000, *ev[1:])                                 # another frequency: outside the cooldown
+        self.assertTrue(done.wait(5))
+        rid = "2026-12-04%2F2026-12-04_19-31-41-673128_145500.wav"
+        self.assertEqual(got[1]["url"], f"http://host:8765/#/recordings?play={rid}")
+        self.assertEqual(got[1]["audio_url"], f"http://host:8765/api/recording?id={rid}")
+        self.assertNotIn("path", got[1]["event"])
+        with mock.patch("falconsdr.notifier._post") as post:                 # ntfy: tap opens it, Play plays it
+            send(cfg.notify.channels[0], "Words", "Mayday", got[1])
+        body = __import__("json").loads(post.call_args[0][1])
+        self.assertEqual(body["click"], got[1]["url"])
+        self.assertEqual(body["actions"][0]["url"], got[1]["audio_url"])
+
+    def test_link_url_must_be_an_http_address(self) -> None:
+        from falconsdr.notifier import clean_link_url
+        self.assertEqual(clean_link_url(" https://box.tail.ts.net/ "), "https://box.tail.ts.net")
+        self.assertEqual(clean_link_url(""), "")
+        for bad in ("box:8765", "javascript:alert(1)", "ftp://x", "http://"):
+            with self.assertRaises(ValueError):
+                clean_link_url(bad)
+
     def test_nothing_is_sent_when_off_or_when_nothing_matches(self) -> None:
         cfg, n, sent, done = self._notifier()
         ev = {"addon": "rtl_433", "kind": "sensor", "model": "N", "device_id": 1, "fields": {"temperature_C": 5}, "summary": "warm"}

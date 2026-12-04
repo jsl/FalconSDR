@@ -42,7 +42,7 @@ export function notifyCard(box) {
   async function save(rerender = false) {
     const drafts = state.channels.filter((c) => !ready(c));
     try {
-      const r = await api.post('/api/notify/save', { enabled: state.enabled, channels: state.channels.filter(ready), rules: state.rules });
+      const r = await api.post('/api/notify/save', { enabled: state.enabled, channels: state.channels.filter(ready), rules: state.rules, link_url: state.link_url || '' });
       state = { ...r, channels: [...r.channels, ...drafts], recent: state.recent };
     } catch (e) { errorToast(e); return; }
     if (rerender && !dead) render();
@@ -148,6 +148,10 @@ export function notifyCard(box) {
       h('p.faint.small', { style: { margin: 0 } }, t('Nothing is sent anywhere until you add a channel. The text of a message then goes to that service (ntfy.sh, Telegram...) - use your own server if that matters.')),
       h('h4.addon-sub', t('Where to send')),
       ...state.channels.map(channelCard), h('div.row', pickChannel),
+      h('label.field', t('Link to the recording - this FalconSDR\'s address as your phone reaches it'),
+        h('input', { value: state.link_url || '', placeholder: 'http://192.168.1.10:8765', style: { width: '320px' },
+          onchange: (e) => { state.link_url = e.target.value.trim(); save(true); } })),
+      h('p.faint.small', { style: { margin: 0 } }, t('When set, a notification about a transcript opens that recording when tapped (ntfy also gets a Play button; Telegram gets the link). Leave empty for no link.')),
       h('h4.addon-sub', t('Rules')),
       ...(state.rules.length ? state.rules.map(ruleCard) : [h('p.faint.small', { style: { margin: 0 } }, t('No rules yet. Start from one of the examples.'))]), h('div.row', pickRule),
       h('h4.addon-sub', t('Recent notifications')), recentBox));

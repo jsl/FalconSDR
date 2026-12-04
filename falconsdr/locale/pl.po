@@ -4280,3 +4280,15 @@ msgstr "Pobierz SDRplay API"
 
 msgid "Installed as a headless receiver: run its install line again on that computer - settings and recordings are kept."
 msgstr "Zainstalowany jako odbiornik-serwer: uruchom ponownie jego polecenie instalacji na tym komputerze - ustawienia i nagrania zostają."
+
+msgid "Play"
+msgstr "Odtwórz"
+
+msgid "That recording is no longer in the library."
+msgstr "Tego nagrania nie ma już w bibliotece."
+
+msgid "Link to the recording - this FalconSDR's address as your phone reaches it"
+msgstr "Link do nagrania - adres tego FalconSDR, pod którym widzi go telefon"
+
+msgid "When set, a notification about a transcript opens that recording when tapped (ntfy also gets a Play button; Telegram gets the link). Leave empty for no link."
+msgstr "Gdy jest ustawiony, dotknięcie powiadomienia o transkrypcji otwiera to nagranie (ntfy dostaje też przycisk Odtwórz, Telegram - link). Puste = bez linku."

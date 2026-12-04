@@ -17,6 +17,7 @@ import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from typing import Callable
@@ -273,19 +274,41 @@ def webhook_body(url: str, title: str, message: str, payload: dict) -> dict:
     return {"title": title, "message": message, **payload}
 
 
+def recording_links(base: str, source: str, event: dict) -> dict:
+    """{"url": Recordings page playing it, "audio_url": the file} for a transcript event once link_url is set, else {}.
+    Transcript events carry the library id; a "recording" event fires before the file is indexed, so it gets none."""
+    base = (base or "").strip().rstrip("/")
+    if not base or source != "transcript" or not event.get("path"):
+        return {}
+    rid = urllib.parse.quote(str(event["path"]), safe="")
+    return {"url": f"{base}/#/recordings?play={rid}", "audio_url": f"{base}/api/recording?id={rid}"}
+
+
+def clean_link_url(value) -> str:
+    """"" or an http(s) address without a trailing slash; raises ValueError otherwise."""
+    v = str(value or "").strip().rstrip("/")
+    if v and (urllib.parse.urlsplit(v).scheme not in ("http", "https") or not urllib.parse.urlsplit(v).netloc):
+        raise ValueError("Link address: http://host:port or https://host")
+    return v[:200]
+
+
 def send(channel: dict, title: str, message: str, payload: dict) -> None:
     """Delivers one notification; raises RuntimeError with a short reason."""
     s = channel["settings"]
     kind = channel["type"]
     if kind == "ntfy":
         body = {"topic": s["topic"], "title": title, "message": message, "priority": s["priority"], "tags": ["satellite_antenna"]}
+        if payload.get("url"):
+            body["click"] = payload["url"]
+            body["actions"] = [{"action": "view", "label": tr("Play"), "url": payload["audio_url"], "clear": False}]
         headers = {"Content-Type": "application/json"}
         if s.get("token"):
             headers["Authorization"] = f"Bearer {s['token']}"
         _post(s["server"].rstrip("/") + "/", json.dumps(body).encode(), headers)
     elif kind == "telegram":
         _post(f"{s['api_base'].rstrip('/')}/bot{s['token']}/sendMessage",
-              json.dumps({"chat_id": s["chat_id"], "text": f"{title}\n{message}"}).encode(), {"Content-Type": "application/json"})
+              json.dumps({"chat_id": s["chat_id"], "text": f"{title}\n{message}" + (f"\n{payload['url']}" if payload.get("url") else "")}).encode(),
+              {"Content-Type": "application/json"})
     elif kind == "webhook":
         headers = {"Content-Type": "application/json"}
         if s.get("header_name"):
@@ -378,6 +401,7 @@ class Notifier:
             self.recent.append(item)
         channels = {c["id"]: c for c in self._config.notify.channels if c.get("enabled")}
         payload = {"rule": rule["name"], "source": source, "event": {k: v for k, v in event.items() if k != "path"}}
+        payload.update(recording_links(self._config.notify.link_url, source, event))
         for cid in rule["channels"]:
             if cid in channels:
                 self._queue.put((item, channels[cid], payload))
