@@ -547,6 +547,7 @@ class ScannerEngine(threading.Thread):
         self._last_tuned_center_hz: float | None = None
         self._slots: dict[int, _Slot] = {}
         self._primary_freq: int | None = None  # which slot's audio is on the live speaker
+        self._last_heard: tuple[int, str] | None = None  # last channel the display showed - kept on it while holding
         self._primary_weight = -1.0
 
         self._applied_gain_mode = ""
@@ -1498,13 +1499,21 @@ class ScannerEngine(threading.Thread):
             key=lambda f: (0 if f == self._primary_freq else 1, -self._channel_weight_map.get(f, 0.0)),
         )
         entries = [(f, self._slots[f].name) for f in order]
-        if not entries and self._cur_window is not None:
+        if entries:
+            self._last_heard = entries[0]
+        elif self._cur_window is not None:
+            # Nothing active: describe the window by its channels, never by window.center_hz alone - the tuning
+            # centre is offset from the channels (DC spike) and read like the receiver drifting off a held channel.
             window = self._cur_window
             if len(window.freqs) == 1:
-                label = self._channel_name_map.get(window.freqs[0], "")
+                entries = [(window.freqs[0], self._channel_name_map.get(window.freqs[0], ""))]
+            elif self._hold and self._last_heard is not None and self._last_heard[0] in window.freqs:
+                freq, name = self._last_heard
+                entries = [(freq, tr("{name} - holding").format(name=name) if name else tr("Holding"))]
             else:
-                label = tr("{count} channels in window").format(count=len(window.freqs))
-            entries = [(window.center_hz, label)]
+                lo, hi = min(window.freqs), max(window.freqs)
+                entries = [(window.center_hz, tr("{count} channels in window ({lo}-{hi} MHz)").format(
+                    count=len(window.freqs), lo=f"{lo / 1e6:.4f}", hi=f"{hi / 1e6:.4f}"))]
         self.signals.freq_changed.emit(entries)
 
     def _main_loop(self) -> None:

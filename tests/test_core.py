@@ -3687,5 +3687,38 @@ class QualityScoreTest(_LibCase):
         self.assertEqual([r.quality for r in recs], before)
 
 
+class IdleDisplayTest(unittest.TestCase):
+    """With nothing active the display names channels, not the offset tuning centre (it read like drift)."""
+
+    def _engine(self, freqs, center):
+        from falconsdr.channelizer import ScanWindow
+        from falconsdr.scanner_engine import ScannerEngine
+        engine = ScannerEngine(AppConfig(), [], [])
+        shown = []
+        engine.signals.freq_changed.connect(shown.append)
+        engine._cur_window = ScanWindow(center_hz=center, freqs=list(freqs))
+        engine._channel_name_map = {146_520_000: "2m Calling"}
+        return engine, shown
+
+    def test_a_one_channel_window_shows_the_channel(self) -> None:
+        engine, shown = self._engine([146_520_000], 146_524_625)
+        engine._emit_freqs()
+        self.assertEqual(shown[-1], [(146_520_000, "2m Calling")])
+
+    def test_holding_stays_on_the_last_channel_heard(self) -> None:
+        grid = [462_550_000 + 12_500 * k for k in range(15)]
+        engine, shown = self._engine(grid, 462_642_125)
+        engine._slots = {462_600_000: type("S", (), {"name": ""})()}
+        engine._emit_freqs()                                              # active: the channel
+        engine._slots = {}
+        engine.set_hold(True)
+        engine._emit_freqs()                                              # idle while holding: still that channel
+        self.assertEqual(shown[-1], [(462_600_000, "Holding")])
+        engine.set_hold(False)
+        engine._emit_freqs()                                              # scanning: the window, with its range
+        self.assertEqual(shown[-1][0][0], 462_642_125)
+        self.assertIn("462.5500-462.7250", shown[-1][0][1])
+
+
 if __name__ == "__main__":
     unittest.main()
