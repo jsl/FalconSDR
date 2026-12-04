@@ -41,6 +41,7 @@ from .sdr_backend import HAVE_SOAPY, RTLTCP_DRIVER, device_family, device_method
 # the engine wait (old chunks are dropped, not queued forever).
 _AUDIO_QUEUE_SIZE = 50
 _LOG_SIZE = 100
+LOCKOUT_S = 30 * 60   # "Lock out 30 min" on the Listen page
 _SPECTRUM_POINTS = 600
 _WORKER_STALE_S = 30.0
 
@@ -136,6 +137,9 @@ class Controller:
         i18n.set_language(self.config.language)
         self.channels: list[Channel] = storage.load_channels()
         self.blacklist: list[BlacklistEntry] = storage.load_blacklist()
+        # "Lock out 30 min": freq_hz -> time.time() it ends. In memory only - a restart clears it, like a
+        # Uniden scanner's temporary lockout on power-off. The engines see it as extra blacklist entries.
+        self._lockouts: dict[int, float] = {}
         self._lock = threading.Lock()
         self._start_lock = threading.Lock()  # two Start requests at once must not start two sets of engines
         # One engine per dongle (config.device + device.extra_devices); the
@@ -255,7 +259,7 @@ class Controller:
         shared = SharedFrequencies() if len(devices) > 1 else None
         self._shared = shared
         engines = [
-            ScannerEngine(self.config, self.channels, self.blacklist, device=dev, share=(k, len(devices)), shared=shared)
+            ScannerEngine(self.config, self.channels, self._scan_blacklist(), device=dev, share=(k, len(devices)), shared=shared)
             for k, dev in enumerate(devices)
         ]
         for k, engine in enumerate(engines):
@@ -288,6 +292,7 @@ class Controller:
         s.spectrum_ready.connect(lambda *a: self._on_spectrum(k, *a))
         s.live_audio_ready.connect(lambda mono: self._on_live_audio(k, mono))
         s.blacklisted.connect(self._on_blacklisted)
+        s.locked_out.connect(self._on_locked_out)
         s.async_read_disabled.connect(self.config.save)
         s.log.connect(self.log if count == 1 else (lambda msg: self.log(f"SDR {k + 1}: {msg}")))
         s.finished.connect(lambda: self._on_finished(k, engine))
@@ -383,7 +388,7 @@ class Controller:
             old = self._engines[k]
         self._join(old, 8.0)
         devices = self._devices()
-        engine = ScannerEngine(self.config, self.channels, self.blacklist, device=devices[k] if k < len(devices) else None,
+        engine = ScannerEngine(self.config, self.channels, self._scan_blacklist(), device=devices[k] if k < len(devices) else None,
                                share=(k, len(devices)), shared=self._shared)
         engine.addons = self.addons
         with self._lock:
@@ -498,6 +503,10 @@ class Controller:
             engine.request_skip()
         elif name == "blacklist":
             engine.request_skip_and_blacklist()
+        elif name == "lockout":
+            engine.request_skip_and_lock_out()
+        elif name == "unlock":
+            self.unlock(int(payload["freq_hz"]))
         elif name == "hold":
             if enabled:
                 engine.set_hold(True)
@@ -571,10 +580,54 @@ class Controller:
             updated = self.blacklist + [entry]
             self.blacklist = updated
         storage.save_blacklist(updated)
+        self._push_blacklist()
+
+    # -- temporary lockout ("Lock out 30 min") -----------------------------------------------------------
+    def _scan_blacklist(self) -> list[BlacklistEntry]:
+        """The saved blacklist plus the frequencies locked out right now - what the engines skip."""
+        now = time.time()
+        with self._lock:
+            locked = [f for f, until in self._lockouts.items() if until > now]
+            saved = list(self.blacklist)
+        return saved + [BlacklistEntry(freq_hz=f, margin_hz=self.config.default_blacklist_margin_hz, label="Locked out",
+                                       date_added=dt.date.today().isoformat()) for f in locked]
+
+    def _push_blacklist(self) -> None:
+        scan = self._scan_blacklist()
         with self._lock:
             engines = list(self._engines)
         for engine in engines:
-            engine.update_blacklist(updated)
+            engine.update_blacklist(scan)
+
+    def _on_locked_out(self, freq_hz: int) -> None:
+        with self._lock:
+            self._lockouts[int(freq_hz)] = time.time() + LOCKOUT_S
+        self._push_blacklist()
+        timer = threading.Timer(LOCKOUT_S + 1, self._expire_lockouts)
+        timer.daemon = True
+        timer.start()
+
+    def _expire_lockouts(self) -> None:
+        now = time.time()
+        with self._lock:
+            ended = [f for f, until in self._lockouts.items() if until <= now]
+            for f in ended:
+                del self._lockouts[f]
+        if ended:
+            self._push_blacklist()
+
+    def unlock(self, freq_hz: int) -> None:
+        with self._lock:
+            found = self._lockouts.pop(int(freq_hz), None)
+        if found is not None:
+            self._push_blacklist()
+
+    def _lockouts_locked(self) -> list[list]:
+        """[[freq_hz, name, ends (epoch s)], ...] soonest first, for the Listen page. Caller holds self._lock."""
+        now = time.time()
+        names = self.freq_names()
+        items = sorted((until, f) for f, until in self._lockouts.items() if until > now)
+        return [[f, names.get(round(f / 1000), ""), round(until)] for until, f in items]
 
     def _on_live_audio(self, k: int, mono: Any) -> None:
         with self._lock:
@@ -653,6 +706,7 @@ class Controller:
                 "uncovered": self._uncovered(),
                 "schedule_active": schedule.active_indices(self.config),
                 "clock": time.strftime("%H:%M"),
+                "lockouts": self._lockouts_locked(),
                 "spectrum": self._spectrum,
                 "log": [e for e in self._log if e["id"] > since_log],
                 "audio_rate": AUDIO_RATE,

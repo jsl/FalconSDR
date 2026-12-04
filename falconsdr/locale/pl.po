@@ -4280,3 +4280,21 @@ msgstr "Pobierz SDRplay API"
 
 msgid "Installed as a headless receiver: run its install line again on that computer - settings and recordings are kept."
 msgstr "Zainstalowany jako odbiornik-serwer: uruchom ponownie jego polecenie instalacji na tym komputerze - ustawienia i nagrania zostają."
+
+msgid "Lock out 30 min"
+msgstr "Pomiń na 30 min"
+
+msgid "Leave it and skip it for 30 minutes (a restart clears it)"
+msgstr "Opuść i pomijaj przez 30 minut (restart to kasuje)"
+
+msgid "Locked out:"
+msgstr "Pominięte:"
+
+msgid "until {time}"
+msgstr "do {time}"
+
+msgid "Unlock - scan it again now"
+msgstr "Odblokuj - skanuj znowu od teraz"
+
+msgid "Unlock"
+msgstr "Odblokuj"

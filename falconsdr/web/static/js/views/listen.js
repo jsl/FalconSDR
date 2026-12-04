@@ -74,6 +74,8 @@ export function listenView(root) {
   const boost = select(BOOST_STEPS_DB.map((db) => [db, db ? `+${db} dB` : t('No boost')]), liveAudio.boostDb, (v) => liveAudio.setBoost(+v),
     { style: { width: 'auto' }, title: t('Louder quiet voices on a phone or a weak speaker - loud peaks are still held back') });
   const skipBtn = h('button', { onclick: () => command('skip'), title: t('Leave this frequency for now') }, icon('skip'), t('Skip'));
+  const lockBtn = h('button', { onclick: () => command('lockout'), title: t('Leave it and skip it for 30 minutes (a restart clears it)') }, icon('pause'), t('Lock out 30 min'));
+  const lockouts = h('div.row.wrap.small.hidden', { style: { gap: '6px', alignItems: 'center' } });
   const blBtn = h('button', { onclick: () => command('blacklist'), title: t('Leave it and never stop on it again (adds it to the blacklist)') }, icon('ban'), t('Skip + blacklist'));
   const holdBtn = h('button', { onclick: () => command('hold', { enabled: !(S.live && S.live.hold) }), title: t('Stay on this frequency - the scanner stops moving on') }, icon('pause'), t('Hold'));
   const recBtn = h('button.recbtn', { onclick: () => toggleManualRecord(), title: t('Continuous recording of what you hear, including silence') }, icon('record'), t('Record'));
@@ -97,7 +99,8 @@ export function listenView(root) {
     h('div.col', { style: { gap: '4px' } },
       h('div.meter', meterFill, meterMark),
       h('div.meter-legend', h('span', '-100'), levelText, h('span', '0 dBFS'))),
-    h('div.controls', startBtn, h('div.row', listenBtn, h('div.volume', icon('volume'), volume)), skipBtn, blBtn, holdBtn, recBtn),
+    h('div.controls', startBtn, h('div.row', listenBtn, h('div.volume', icon('volume'), volume)), skipBtn, lockBtn, blBtn, holdBtn, recBtn),
+    lockouts,
     h('div.row.wrap', autoRec, h('span.spacer'), h('span.faint.small', t('Boost')), boost, iqBtn));
 
   // ---------------------------------------------------------- an external add-on (rtl_433, VDL2) holds the receiver
@@ -277,7 +280,12 @@ export function listenView(root) {
     mount(startBtn, icon(live.running ? 'stop' : 'play'), live.running ? t('Stop') : t('Start'));
     startBtn.className = 'big ' + (live.running ? 'danger' : 'primary');
     startBtn.disabled = !!live.stopping;
-    [skipBtn, blBtn, holdBtn, recBtn, iqBtn].forEach((b) => { b.disabled = !live.running; });
+    [skipBtn, lockBtn, blBtn, holdBtn, recBtn, iqBtn].forEach((b) => { b.disabled = !live.running; });
+    const locked = live.lockouts || [];
+    lockouts.classList.toggle('hidden', !locked.length);
+    mount(lockouts, locked.length ? [h('span.muted', t('Locked out:')), ...locked.map(([f, n, until]) => h('span.chip',
+      h('b.mono', fmtChannel(f)), n ? ` ${n}` : '', ' ', h('span.faint', t('until {time}', { time: new Date(until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })),
+      h('button.ghost.small', { title: t('Unlock - scan it again now'), 'aria-label': t('Unlock'), onclick: () => command('unlock', { freq_hz: f }) }, '✕')))] : []);
     holdBtn.classList.toggle('on', !!live.hold);
     mount(holdBtn, icon(live.hold ? 'play' : 'pause'), live.hold ? t('Resume scanning') : t('Hold'));
     recBtn.classList.toggle('on', !!live.manual_recording);

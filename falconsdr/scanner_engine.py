@@ -404,6 +404,7 @@ class ScannerSignals:
         # (active, path); never goes through recording_finished - not audio.
         self.raw_iq_recording_changed = Signal()
         self.blacklisted = Signal()        # freq_hz
+        self.locked_out = Signal()         # freq_hz - "Lock out 30 min" (temporary, kept by the controller)
         # freqs_hz, db, trigger_dbfs, custom (True = this window's band has its
         # own "advanced" overrides - drawn in an accent color)
         self.spectrum_ready = Signal()
@@ -507,6 +508,7 @@ class ScannerEngine(threading.Thread):
         self._stop_evt = threading.Event()
         self._skip_evt = threading.Event()          # "Skip" - move on now, frequency stays scannable
         self._skip_lockout_evt = threading.Event()   # "Skip + Blacklist" - move on now, permanently blacklist it
+        self._lockout_temporary = False              # ...or only lock it out for a while ("Lock out 30 min")
         self._hold = False  # "Hold" - stay on the current window; a plain bool, read once per tick
 
         self._backend = None
@@ -611,6 +613,13 @@ class ScannerEngine(threading.Thread):
     def request_skip_and_blacklist(self) -> None:
         """request_skip() that also blacklists every active frequency. No
         confirmation on purpose: it must be fast, and undoing it is one click."""
+        self._lockout_temporary = False
+        self._skip_lockout_evt.set()
+
+    def request_skip_and_lock_out(self) -> None:
+        """request_skip() that locks every active frequency out for a while - the
+        controller keeps the list and when it ends (Uniden's temporary lockout)."""
+        self._lockout_temporary = True
         self._skip_lockout_evt.set()
 
     def set_hold(self, enabled: bool) -> None:
@@ -1638,10 +1647,11 @@ class ScannerEngine(threading.Thread):
 
                 if self._skip_evt.is_set() or self._skip_lockout_evt.is_set():
                     lockout = self._skip_lockout_evt.is_set()
+                    lock_signal = self.signals.locked_out if self._lockout_temporary else self.signals.blacklisted
                     if any_active:
-                        self._skip_all_slots(lockout)
+                        self._skip_all_slots(lockout, lock_signal)
                     elif lockout and best_freq is not None:
-                        self.signals.blacklisted.emit(best_freq)
+                        lock_signal.emit(best_freq)
                     self._skip_evt.clear()
                     self._skip_lockout_evt.clear()
                     if self._hold:  # Skip means "leave" - a hold would just reopen it next tick
@@ -2244,11 +2254,12 @@ class ScannerEngine(threading.Thread):
             return next(iter(self._slots.values())).recorder.current_path
         return ""
 
-    def _skip_all_slots(self, lockout: bool) -> None:
+    def _skip_all_slots(self, lockout: bool, lock_signal=None) -> None:
+        lock_signal = lock_signal or self.signals.blacklisted
         for freq_hz in list(self._slots.keys()):
             self._close_slot(freq_hz, reason="blacklist_skip" if lockout else "skip")
             if lockout:
-                self.signals.blacklisted.emit(freq_hz)
+                lock_signal.emit(freq_hz)
 
     def _play_and_record_slot(self, slot: _Slot, audio: np.ndarray, squelched: bool = False) -> None:
         # Squelched: mute live audio and record silence - a pause inside a

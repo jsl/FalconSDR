@@ -3687,5 +3687,81 @@ class QualityScoreTest(_LibCase):
         self.assertEqual([r.quality for r in recs], before)
 
 
+class TemporaryLockoutTest(unittest.TestCase):
+    """"Lock out 30 min": the engines skip it, the Listen page lists it, it ends by itself or on Unlock,
+    and the saved blacklist never changes."""
+
+    def _ctl(self):
+        from falconsdr import controller as controller_mod
+        from falconsdr.models import Channel, Modulation
+        cfg = AppConfig()
+        cfg.recording.output_dir = tempfile.mkdtemp(dir=_HOME)
+        ctl = controller_mod.Controller(cfg)
+        ctl.channels = [Channel(freq_hz=146_610_000, name="Cobbs Hill ARES", modulation=Modulation.NFM)]
+        pushed = []
+        class Engine:
+            _stop_evt = __import__("threading").Event()
+
+            def update_blacklist(self, bl):
+                pushed.append(sorted(e.freq_hz for e in bl))
+        ctl._engines = [Engine()]
+        return controller_mod, ctl, pushed
+
+    def test_lock_out_unlock_and_expiry(self) -> None:
+        from unittest import mock
+        mod, ctl, pushed = self._ctl()
+        saved = list(ctl.blacklist)
+        with mock.patch.object(mod.threading, "Timer") as timer:
+            ctl._on_locked_out(146_610_000)
+            ctl._on_locked_out(145_100_000)
+        self.assertEqual(timer.call_args[0][0], mod.LOCKOUT_S + 1)
+        self.assertIn(146_610_000, pushed[-1])
+        self.assertIn(145_100_000, pushed[-1])
+        live = ctl.live()["lockouts"]
+        self.assertEqual([f for f, _n, _u in live], [146_610_000, 145_100_000])
+        self.assertEqual(live[0][1], "Cobbs Hill ARES")
+        self.assertAlmostEqual(live[0][2], __import__("time").time() + mod.LOCKOUT_S, delta=5)
+
+        ctl.command("unlock", {"freq_hz": 146_610_000})                  # Unlock: scanned again now
+        self.assertNotIn(146_610_000, pushed[-1])
+        self.assertIn(145_100_000, pushed[-1])
+
+        ctl._lockouts[145_100_000] = 0.0                                  # time is up
+        ctl._expire_lockouts()
+        self.assertNotIn(145_100_000, pushed[-1])
+        self.assertEqual(ctl.live()["lockouts"], [])
+        self.assertEqual(ctl.blacklist, saved)                            # never written to the saved blacklist
+
+    def test_the_engine_reports_a_lockout_on_its_own_signal(self) -> None:
+        from falconsdr.scanner_engine import ScannerEngine
+        engine = ScannerEngine(AppConfig(), [], [])
+        got = {"locked_out": [], "blacklisted": []}
+        engine.signals.locked_out.connect(lambda f: got["locked_out"].append(f))
+        engine.signals.blacklisted.connect(lambda f: got["blacklisted"].append(f))
+        engine._slots = {146_610_000: object()}
+        engine._close_slot = lambda f, reason="": engine._slots.pop(f)
+        engine.request_skip_and_lock_out()
+        self.assertTrue(engine._skip_lockout_evt.is_set() and engine._lockout_temporary)
+        engine._skip_all_slots(True, engine.signals.locked_out)
+        self.assertEqual(got, {"locked_out": [146_610_000], "blacklisted": []})
+        engine.request_skip_and_blacklist()                               # the permanent one is unchanged
+        self.assertFalse(engine._lockout_temporary)
+        engine._slots = {145_100_000: object()}
+        engine._skip_all_slots(True)
+        self.assertEqual(got["blacklisted"], [145_100_000])
+
+    def test_a_permanent_blacklist_keeps_the_running_lockouts(self) -> None:
+        from unittest import mock
+        mod, ctl, pushed = self._ctl()
+        with mock.patch.object(mod.threading, "Timer"):
+            ctl._on_locked_out(145_100_000)
+        with mock.patch.object(mod.storage, "save_blacklist"):
+            ctl._on_blacklisted(144_390_000)
+        self.assertIn(144_390_000, pushed[-1])
+        self.assertIn(145_100_000, pushed[-1])
+        self.assertEqual([b.freq_hz for b in ctl.blacklist][-1], 144_390_000)
+        self.assertNotIn(145_100_000, [b.freq_hz for b in ctl.blacklist])
+
+
 if __name__ == "__main__":
     unittest.main()
